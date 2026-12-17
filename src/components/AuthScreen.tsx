@@ -50,6 +50,7 @@ import {
 } from '../utils/authSecurity';
 import { useTheme } from '../utils/theme';
 import { PWAInstallButton } from './PWAInstallButton';
+import { forceUpdateAndReloadApp } from '../utils/pushNotifications';
 
 type AuthMode = 'login' | 'register' | 'reset';
 
@@ -90,6 +91,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   onClearError,
 }) => {
   const { theme, toggleTheme } = useTheme();
+  const [reloadingApp, setReloadingApp] = useState(false);
   const [authMode, setAuthMode] = useState<AuthMode>('login');
   const [persistenceMode, setPersistenceMode] =
     useState<SessionPersistenceMode>('local');
@@ -295,6 +297,26 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </nav>
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <PWAInstallButton variant="compact" />
+            <button
+              type="button"
+              disabled={reloadingApp}
+              onClick={() => {
+                setReloadingApp(true);
+                void forceUpdateAndReloadApp();
+              }}
+              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-60 text-xs font-semibold text-slate-700 cursor-pointer whitespace-nowrap"
+              aria-label="Actualizar y recargar la app"
+              title="Limpiar caché y cargar la versión más reciente"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-orange-600 ${
+                  reloadingApp ? 'animate-spin' : ''
+                }`}
+              />
+              <span className="hidden sm:inline">
+                {reloadingApp ? 'Actualizando...' : 'Actualizar'}
+              </span>
+            </button>
             <button
               type="button"
               onClick={toggleTheme}

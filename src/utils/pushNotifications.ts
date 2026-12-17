@@ -13,6 +13,8 @@ export interface UrgentPushPayload {
 
 let swInitialized = false;
 let activeRegistration: ServiceWorkerRegistration | null = null;
+let updateSwRunner: ((reloadPage?: boolean) => Promise<void>) | null = null;
+let lastUpdateCheckAt = 0;
 const BASE_URL = import.meta.env.BASE_URL || '/';
 
 export function isBrowserPushSupported(): boolean {
@@ -41,6 +43,68 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
   return outputArray;
 }
 
+export async function checkForAppUpdate(): Promise<boolean> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
+    return false;
+  }
+  const now = Date.now();
+  if (now - lastUpdateCheckAt < 15_000) return false;
+  lastUpdateCheckAt = now;
+
+  try {
+    const reg =
+      activeRegistration ||
+      (await navigator.serviceWorker.getRegistration(BASE_URL));
+    if (!reg) return false;
+    await reg.update();
+    if (reg.waiting) {
+      reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+      window.dispatchEvent(new CustomEvent('pwa-update-available'));
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export async function forceUpdateAndReloadApp(): Promise<void> {
+  if (typeof window === 'undefined') return;
+
+  try {
+    if (updateSwRunner) {
+      await updateSwRunner(false).catch(() => {});
+    }
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(
+        regs.map(async (reg) => {
+          try {
+            if (reg.waiting) {
+              reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+            }
+            await reg.unregister();
+          } catch {
+            // Ignore per-registration failure
+          }
+        })
+      );
+    }
+    if ('caches' in window) {
+      const cacheKeys = await window.caches.keys();
+      await Promise.all(
+        cacheKeys.map((key) => window.caches.delete(key).catch(() => false))
+      );
+    }
+  } catch {
+    // Proceed with hard navigation reload even if cleanup fails
+  }
+
+  const nextUrl = new URL(window.location.href);
+  nextUrl.searchParams.set('_refresh', String(Date.now()));
+  window.location.replace(nextUrl.toString());
+}
+
 export async function ensureServiceWorkerReady(): Promise<ServiceWorkerRegistration | null> {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
     return null;
@@ -48,11 +112,41 @@ export async function ensureServiceWorkerReady(): Promise<ServiceWorkerRegistrat
 
   if (!swInitialized) {
     swInitialized = true;
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let reloadedForController = false;
+
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloadedForController) return;
+      reloadedForController = true;
+      window.dispatchEvent(new CustomEvent('pwa-update-available'));
+    });
+
     try {
-      registerSW({
+      updateSwRunner = registerSW({
         immediate: true,
+        onNeedRefresh() {
+          window.dispatchEvent(new CustomEvent('pwa-update-available'));
+          if (updateSwRunner) {
+            void updateSwRunner(true);
+          }
+        },
         onRegisteredSW(_swUrl, registration) {
-          if (registration) activeRegistration = registration;
+          if (registration) {
+            activeRegistration = registration;
+            registration.addEventListener('updatefound', () => {
+              const installing = registration.installing;
+              if (!installing) return;
+              installing.addEventListener('statechange', () => {
+                if (
+                  installing.state === 'installed' &&
+                  navigator.serviceWorker.controller
+                ) {
+                  installing.postMessage({ type: 'SKIP_WAITING' });
+                  window.dispatchEvent(new CustomEvent('pwa-update-available'));
+                }
+              });
+            });
+          }
         },
         onRegisterError() {
           // Fallback handled below
@@ -69,6 +163,9 @@ export async function ensureServiceWorkerReady(): Promise<ServiceWorkerRegistrat
     if (existing && existing.scope === expectedScopeHref) {
       activeRegistration = existing;
       return existing;
+    }
+    if (import.meta.env.DEV) {
+      return activeRegistration;
     }
     const fallbackReg = await navigator.serviceWorker.register(
       `${BASE_URL}sw-push.js`,

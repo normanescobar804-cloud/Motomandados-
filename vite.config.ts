@@ -67,6 +67,8 @@ export default defineConfig(() => {
         workbox: {
           cacheId: 'moto-mandados-pwa',
           cleanupOutdatedCaches: true,
+          skipWaiting: true,
+          clientsClaim: true,
           navigateFallback: `${base}index.html`,
           navigateFallbackAllowlist: [
             new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
@@ -106,7 +108,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: false,
           type: 'module',
         },
       }),
