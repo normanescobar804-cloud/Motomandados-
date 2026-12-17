@@ -8,6 +8,16 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
+function resolveScopeUrl(relativePath) {
+  const scopeBase =
+    (self.registration && self.registration.scope) || `${self.location.origin}/`;
+  try {
+    return new URL(relativePath, scopeBase).href;
+  } catch {
+    return relativePath;
+  }
+}
+
 function buildNotificationOptions(payload) {
   const title = payload && payload.title ? String(payload.title) : 'Entrega Urgente · Moto Mandados';
   const body =
@@ -16,15 +26,17 @@ function buildNotificationOptions(payload) {
       : 'Nueva solicitud urgente disponible para tu motocicleta.';
   const tag = payload && payload.tag ? String(payload.tag) : `motomandados-urgent-${Date.now()}`;
   const deliveryId = payload && payload.deliveryId ? String(payload.deliveryId) : '';
-  const url = payload && payload.url ? String(payload.url) : '/';
+  const scopeRoot = resolveScopeUrl('./');
+  const iconUrl = resolveScopeUrl('pwa-192x192.png');
+  const url = payload && payload.url ? resolveScopeUrl(String(payload.url).replace(/^\//, '')) : scopeRoot;
   const isUrgent = payload && payload.isUrgent !== false;
 
   return {
     title,
     options: {
       body,
-      icon: '/pwa-192x192.png',
-      badge: '/pwa-192x192.png',
+      icon: iconUrl,
+      badge: iconUrl,
       tag,
       renotify: true,
       requireInteraction: isUrgent,
@@ -89,7 +101,8 @@ self.addEventListener('notificationclick', (event) => {
   }
 
   const targetUrl =
-    (event.notification.data && event.notification.data.url) || '/';
+    (event.notification.data && event.notification.data.url) ||
+    resolveScopeUrl('./');
   const deliveryId =
     (event.notification.data && event.notification.data.deliveryId) || '';
 
